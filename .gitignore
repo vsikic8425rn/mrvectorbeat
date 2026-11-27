@@ -1,6 +1,17 @@
+# Virtuelno okruzenje i Python kes
 .venv/
 __pycache__/
+*.py[cod]
+
+# Lokalna podesavanja i tajni podaci
 .idea/
 .claude/
+.env
 .streamlit/credentials.toml
+.streamlit/secrets.toml
+
+# Generisani podaci
 artifacts/
+
+# Rezervna kopija fajla
+mrvectorbeat/pipeline (copy).py

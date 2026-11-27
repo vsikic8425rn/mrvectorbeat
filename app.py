@@ -15,8 +15,22 @@
 #   streamlit run app.py
 
 import streamlit as st
+from st_keyup import st_keyup
 
-from mrvectorbeat import pipeline, prikaz
+from mrvectorbeat import pipeline, prikaz, tekst
+from mrvectorbeat.imena import normalizuj_ime
+from mrvectorbeat.rangirani_prikaz import prikazi_rangirano
+from mrvectorbeat.evaluacioni_prikaz import prikazi_evaluaciju
+from mrvectorbeat.jezicki_prikaz import prikazi_jezicki
+from mrvectorbeat.izvodjaci_prikaz import prikazi_izvodjace
+from mrvectorbeat.pretraga_imena import (
+    pretrazi_pocetak,
+    pretrazi_zavrsetak
+)
+from mrvectorbeat.pretraga_stihova import (
+    napravi_isecak,
+    prva_pozicija_pogotka
+)
 
 # OVDE IDU importi vasih modula, npr.:
 #   from mrvectorbeat import tekst, upit, indeks, tfidf, bm25, ...
@@ -41,6 +55,9 @@ def ucitaj_indeks():
 def ucitaj_trie():
     return pipeline.ucitaj_trie()
 
+@st.cache_resource
+def ucitaj_obrnuti_trie():
+    return pipeline.ucitaj_obrnuti_trie()
 
 @st.cache_data
 def ucitaj_katalog():
@@ -169,6 +186,7 @@ def ucitaj_sbert_vektore():
 
 ind = ucitaj_indeks()
 stablo = ucitaj_trie()
+obrnuto_stablo = ucitaj_obrnuti_trie()
 kgram_indeks = ucitaj_kgram()
 porodice = ucitaj_porodice()
 df = ucitaj_katalog()
@@ -200,10 +218,82 @@ with st.sidebar:
 
 if strana == "Pretraga":
     st.title("Pretraga")
-    st.caption("Kucajte naziv pesme ili izvodjaca.")
+    st.caption(
+        "Kucaj naziv pesme ili izvodjaca. "
+        "Podrzani su i obrasci poput lov* i *ing."
+    )
 
-    # Koristi: st_keyup (from st_keyup import st_keyup), stablo, kgram_indeks,
-    #          ucitaj_popularnost(), df, prikaz.sugestija(), prikaz.kartica()
+    unos = st_keyup(
+        "Naziv ili obrazac:",
+        debounce=200,
+        key="pretraga_imena"
+    )
+
+    if unos and unos.strip():
+        obrazac = normalizuj_ime(unos)
+        broj_zvezdica = obrazac.count("*")
+
+        try:
+            if broj_zvezdica == 0:
+                predlozi = stablo.dopuni(obrazac, k=5)
+
+            elif broj_zvezdica == 1 and obrazac.endswith("*"):
+                predlozi = pretrazi_pocetak(
+                    stablo, obrazac, k=5
+                )
+
+            elif broj_zvezdica == 1 and obrazac.startswith("*"):
+                predlozi = pretrazi_zavrsetak(
+                    obrnuto_stablo, obrazac, k=5
+                )
+
+            else:
+                predlozi = kgram_indeks.pretrazi(
+                    obrazac, k=5
+                )
+
+        except ValueError as greska:
+            st.info(str(greska))
+
+        else:
+            if predlozi:
+                for podatak in predlozi:
+                    tip = ", ".join(podatak["tipovi"])
+
+                    prikaz.sugestija(
+                        podatak["ime"],
+                        obrazac,
+                        tip
+                    )
+
+            elif broj_zvezdica == 0:
+                predlog = kgram_indeks.ispravi(
+                    obrazac,
+                    prag=0.3
+                )
+
+                if predlog is not None:
+                    st.info(
+                        f"Da li si mislio na: {predlog['ime']}?"
+                    )
+
+                    st.caption(
+                        f"Zakardova slicnost: "
+                        f"{predlog['slicnost']:.3f}"
+                    )
+                else:
+                    st.info(
+                        "Nema predloga niti dovoljno slicnog imena."
+                    )
+
+            else:
+                st.info("Nema rezultata za uneti obrazac.")
+    else:
+        st.caption(
+        "Kucaj naziv pesme ili izvodjaca. "
+        "Zvezdicu mozes koristiti na pocetku, "
+        "u sredini ili na kraju naziva."
+    )
 
 
 # --- Katalog -----------------------------------------------------------
@@ -211,32 +301,167 @@ if strana == "Pretraga":
 elif strana == "Katalog":
     st.title("Katalog")
 
-    # Koristi: df, prikaz.plocica()
+    zanrovi = sorted(
+        df["playlist_genre"].dropna().unique().tolist()
+    )
+
+    izabrani_zanr = st.selectbox(
+        "Zanr:",
+        ["Svi"] + zanrovi
+    )
+
+    if izabrani_zanr == "Svi":
+        izbor = df
+    else:
+        izbor = df[df["playlist_genre"] == izabrani_zanr]
+
+    # Sortiranje
+    opcije_sortiranja = {
+        "Popularnost": "track_popularity",
+        "Godina izdanja": "godina",
+        "Tempo": "tempo"
+    }
+
+    sortiranje = st.selectbox(
+        "Sortiraj po:",
+        list(opcije_sortiranja.keys())
+    )
+
+    rastuce = st.checkbox("Rastuci redosled", value=False)
+
+    kolona_sortiranja = opcije_sortiranja[sortiranje]
+
+    izbor = izbor.sort_values(
+        by=kolona_sortiranja,
+        ascending=rastuce,
+        na_position="last"
+    )
+
+    # Stranicenje
+    po_strani = st.selectbox(
+        "Pesama po strani:",
+        [12, 24, 48]
+    )
+
+    ukupno = len(izbor)
+    broj_strana = max(1, (ukupno + po_strani - 1) // po_strani)
+
+    broj_strane = st.selectbox(
+        "Strana:",
+        list(range(1, broj_strana + 1))
+    )
+
+    pocetak = (broj_strane - 1) * po_strani
+    kraj = pocetak + po_strani
+
+    pesme_na_strani = izbor.iloc[pocetak:kraj]
+
+    st.caption(
+        f"Ukupno pesama: {ukupno} · "
+        f"Strana {broj_strane} od {broj_strana}"
+    )
+
+    kolone = st.columns(3)
+
+    for pozicija in range(len(pesme_na_strani)):
+        red = pesme_na_strani.iloc[pozicija]
+
+        with kolone[pozicija % 3]:
+            prikaz.plocica(red)
 
 
 # --- Stihovi -----------------------------------------------------------
 
 elif strana == "Stihovi":
     st.title("Pretraga po stihovima")
-    st.caption("Pretrazuje sadrzaj pesama, ne naslove.")
+
+    rezim = st.radio("Rezim:", ["Bulova", "Frazna", "Blizina", "Rangirano"])
+    upit = st.text_input("Unesi reci iz stihova:")
+
+    operator = "AND"
+    prag = 3
+
+    if rezim == "Bulova":
+        operator = st.selectbox("Operator:", ["AND", "OR", "RAZLIKA"])
+    elif rezim == "Blizina":
+        prag = st.number_input(
+            "Rastojanje manje od:", min_value=1, value=3, step=1
+        )
+
+    if upit.strip():
+        termini = tekst.preprocesiraj(upit)
+
+        if not termini:
+            st.info("Posle obrade upita nije ostao nijedan termin.")
+
+        elif rezim == "Blizina" and len(termini) != 2:
+            st.info("Za pretragu po blizini unesi dva termina.")
+
+        elif rezim == "Rangirano":
+            prikazi_rangirano(ind, ucitaj_tfidf(), df, termini)
+
+        else:
+            if rezim == "Bulova":
+                rezultati = ind.bulova(termini, operator)
+            elif rezim == "Frazna":
+                rezultati = ind.frazna(termini)
+            else:
+                rezultati = ind.blizina(termini[0], termini[1], prag)
+
+            if not rezultati:
+                st.info("Nema rezultata.")
+            else:
+                katalog_po_id = df.set_index("track_id")
+
+                st.caption(
+                    f"Pronadjeno: {len(rezultati)}. "
+                    f"Prikazano: {min(20, len(rezultati))}."
+                )
+
+                for mesto, pogodak in enumerate(rezultati[:20], start=1):
+                    if rezim == "Bulova":
+                        track_id = pogodak
+
+                        # Kod razlike samo prvi termin trazimo u isecku.
+                        trazeni = termini[:1] if operator == "RAZLIKA" else termini
+
+                        pocetak = prva_pozicija_pogotka(
+                            ind, track_id, trazeni
+                        )
+                        kraj = pocetak
+
+                    elif rezim == "Frazna":
+                        track_id, pocetci = pogodak
+                        pocetak = pocetci[0]
+                        kraj = pocetak + len(termini) - 1
+
+                    else:
+                        track_id, parovi = pogodak
+                        p, q = parovi[0]
+                        pocetak = min(p, q)
+                        kraj = max(p, q)
+
+                    pesma = katalog_po_id.loc[track_id]
+                    prikaz.kartica(mesto, pesma)
+
+                    if pocetak is not None:
+                        st.write(
+                            napravi_isecak(pesma["lyrics"], pocetak, kraj)
+                        )
 
     # Koristi: ind, ucitaj_tfidf(), porodice, df, prikaz.kartica()
 
 
 # --- Jezicki model -----------------------------------------------------
 
-elif strana == "Jezicki model":
-    st.title("Jezicki model i prosirenje upita")
-    st.caption("Treci nacin rangiranja, i sta se sve moze dodati upitu.")
-
-    # Koristi: ucitaj_jezicki(mu), ucitaj_bm25(), ucitaj_tokene_po_pesmi(),
-    #          ucitaj_qrels(), ind, df, prikaz.kartica()
+elif strana in ("Jezički model", "Jezicki model"):
+    prikazi_jezicki(ind, df)
 
 
 # --- Evaluacija --------------------------------------------------------
 
 elif strana == "Evaluacija":
-    st.title("Evaluacija pretrage")
+    prikazi_evaluaciju(ucitaj_evaluaciju(), df)
 
     # Koristi: ucitaj_evaluaciju(), ucitaj_qrels(), ucitaj_tfidf(),
     #          ucitaj_bm25(), ind, df, prikaz.kartica()
@@ -244,12 +469,8 @@ elif strana == "Evaluacija":
 
 # --- Izvodjaci ---------------------------------------------------------
 
-elif strana == "Izvodjaci":
-    st.title("Uticaj izvodjaca")
-    st.caption("Ko je najuticajniji izvodjac - PageRank nad grafom koji je "
-               "napravio crawler, naspram prostog brojanja linkova.")
-
-    # Koristi: ucitaj_graf(), prikaz.kartica_izvodjaca()
+elif strana in ("Izvođači", "Izvodjaci"):
+    prikazi_izvodjace()
 
 
 # --- Radio -------------------------------------------------------------
@@ -322,4 +543,24 @@ else:
     st.title("Obrada teksta")
     st.caption("Kako se stihovi pretvaraju u reci kojima pretrazujemo.")
 
-    # Koristi: vas modul za obradu teksta
+    unos = st.text_area("Unesi na engleskom:", value="Don't stop, dont stop! The music is playing.")
+
+    if unos.strip():
+        mala_slova = tekst.u_mala_slova(unos)
+        tokeni = tekst.tokenizuj(mala_slova)
+        bez_stop_reci = tekst.ukloni_stop_reci(tokeni)
+        stemovani = tekst.stemuj(bez_stop_reci)
+
+        st.subheader("1. Mala slova")
+        st.write(mala_slova)
+
+        st.subheader("2. Tokenizacija")
+        st.write(tokeni)
+
+        st.subheader("3. Uklanjanje stop-reci")
+        st.write(bez_stop_reci)
+
+        st.subheader("4. Stemovanje")
+        st.write(stemovani)
+    else:
+        st.info("Unesi tekst da bi video korake obrade.")

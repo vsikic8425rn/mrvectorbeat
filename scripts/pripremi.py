@@ -19,13 +19,16 @@
 from mrvectorbeat import pipeline
 
 # Katalog
-pipeline.napravi_katalog()
+katalog = pipeline.napravi_katalog()
+print(f"Katalog sacuvan: {len(katalog)} pesama.")
 
 # Tokeni
-pipeline.napravi_tokene()
+tokeni = pipeline.napravi_tokene()
+print(f"Tokeni sacuvani za {len(tokeni)} pesama.")
 
 # Trie
 pipeline.napravi_trie()
+pipeline.napravi_obrnuti_trie()
 
 # K-gramski indeks
 pipeline.napravi_kgram()
@@ -45,6 +48,7 @@ pipeline.napravi_jezicki()
 
 # PageRank nad grafom izvodjaca
 # Vas crawler pravi graf izvodjaca - pokrenite ga pre ovog koraka.
+pipeline.napravi_graf()
 pipeline.napravi_rangove()
 
 # k-d stablo
@@ -63,3 +67,18 @@ pipeline.napravi_hibrid_evaluaciju()
 pipeline.napravi_autoplay()
 
 print("Priprema: gotovo")
+
+ucitani_katalog = pipeline.ucitaj_katalog()
+ucitani_tokeni = pipeline.ucitaj_tokene()
+
+prva_pesma = ucitani_katalog.iloc[0]
+track_id = prva_pesma["track_id"]
+
+print("\nPesma:", prva_pesma["track_name"])
+print("Izvodjac:", prva_pesma["track_artist"])
+
+print("\nPocetak originalnih stihova:")
+print(prva_pesma["lyrics"][:300])
+
+print("\nPrvih 30 obradjenih tokena:")
+print(ucitani_tokeni[track_id][:30])
